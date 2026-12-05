@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TGT ART Portfolio 2023</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; background: #1d1d1d; color: #fff; font-family: Arial, sans-serif; }
+  .toolbar {
+    position: sticky; top: 0; z-index: 10; display: flex; align-items: center;
+    justify-content: center; gap: 12px; padding: 10px 14px;
+    background: rgba(25,25,25,.96); border-bottom: 1px solid #333;
+  }
+  .toolbar button { background: #333; color: white; border: 1px solid #555; border-radius: 5px; padding: 7px 11px; cursor: pointer; }
+  .toolbar button:disabled { opacity: .4; cursor: default; }
+  #status { min-width: 105px; text-align: center; font-size: 13px; }
+  #pages { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 14px 0 28px; }
+  .page-wrap { width: 100%; display: flex; justify-content: center; }
+  canvas { display: block; width: min(100%, 1400px); height: auto; background: white; box-shadow: 0 2px 12px rgba(0,0,0,.25); }
+  #error { max-width: 760px; margin: 40px auto; padding: 20px; line-height: 1.5; color: #ddd; }
+  @media (max-width: 600px) { .toolbar { gap: 7px; padding: 8px 5px; } .toolbar button { padding: 7px 8px; } }
+</style>
+</head>
+<body>
+  <div class="toolbar">
+    <button id="prev" type="button">‹</button>
+    <span id="status">Loading PDF…</span>
+    <button id="next" type="button">›</button>
+    <button id="minus" type="button">−</button>
+    <button id="fit" type="button">Fit width</button>
+    <button id="plus" type="button">+</button>
+  </div>
+  <main id="pages"></main>
+  <div id="error" hidden></div>
+
+<script type="module">
+import * as pdfjsLib from "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.min.mjs";
+pdfjsLib.GlobalWorkerOptions.workerSrc =
+  "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.worker.min.mjs";
+
+const PDF_URL = "./portfolio.pdf"; // Upload your PDF with this exact filename.
+const pagesEl = document.getElementById("pages");
+const statusEl = document.getElementById("status");
+const errorEl = document.getElementById("error");
+let pdf = null, currentPage = 1, scaleFactor = 1, fitMode = true;
+const canvases = [];
+
+function availableWidth() {
+  return Math.max(240, document.documentElement.clientWidth);
+}
+async function renderPage(pageNum) {
+  const page = await pdf.getPage(pageNum);
+  const base = page.getViewport({ scale: 1 });
+  const scale = (availableWidth() / base.width) * scaleFactor;
+  const viewport = page.getViewport({ scale });
+  const canvas = canvases[pageNum - 1];
+  const ctx = canvas.getContext("2d", { alpha: false });
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = Math.floor(viewport.width * dpr);
+  canvas.height = Math.floor(viewport.height * dpr);
+  canvas.style.width = `${Math.floor(viewport.width)}px`;
+  canvas.style.height = `${Math.floor(viewport.height)}px`;
+  await page.render({ canvasContext: ctx, viewport: page.getViewport({scale: scale * dpr}) }).promise;
+}
+function updateStatus() {
+  statusEl.textContent = pdf ? `${currentPage} / ${pdf.numPages}` : "Loading PDF…";
+  document.getElementById("prev").disabled = currentPage <= 1;
+  document.getElementById("next").disabled = !pdf || currentPage >= pdf.numPages;
+}
+async function renderAll() {
+  if (!pdf) return;
+  for (let i = 1; i <= pdf.numPages; i++) await renderPage(i);
+  updateStatus();
+}
+function goTo(n) {
+  currentPage = Math.max(1, Math.min(pdf.numPages, n));
+  canvases[currentPage - 1]?.scrollIntoView({behavior:"smooth", block:"start"});
+  updateStatus();
+}
+try {
+  const loadingTask = pdfjsLib.getDocument(PDF_URL);
+  pdf = await loadingTask.promise;
+  for (let i = 1; i <= pdf.numPages; i++) {
+    const wrap = document.createElement("section");
+    wrap.className = "page-wrap";
+    const canvas = document.createElement("canvas");
+    canvas.setAttribute("aria-label", `Page ${i}`);
+    wrap.appendChild(canvas);
+    pagesEl.appendChild(wrap);
+    canvases.push(canvas);
+  }
+  await renderAll();
+  const observer = new IntersectionObserver(entries => {
+    for (const entry of entries) if (entry.isIntersecting) {
+      const idx = canvases.indexOf(entry.target);
+      if (idx >= 0) { currentPage = idx + 1; updateStatus(); }
+    }
+  }, { threshold: 0.5 });
+  canvases.forEach(c => observer.observe(c));
+} catch (e) {
+  errorEl.hidden = false;
+  errorEl.textContent = "Could not load portfolio.pdf. Make sure the PDF is uploaded beside index.html and named exactly portfolio.pdf. Details: " + e.message;
+  statusEl.textContent = "PDF unavailable";
+}
+document.getElementById("prev").addEventListener("click", () => goTo(currentPage - 1));
+document.getElementById("next").addEventListener("click", () => goTo(currentPage + 1));
+document.getElementById("minus").addEventListener("click", async () => { scaleFactor = Math.max(.5, scaleFactor - .1); fitMode = false; await renderAll(); goTo(currentPage); });
+document.getElementById("plus").addEventListener("click", async () => { scaleFactor = Math.min(2, scaleFactor + .1); fitMode = false; await renderAll(); goTo(currentPage); });
+document.getElementById("fit").addEventListener("click", async () => { scaleFactor = 1; fitMode = true; await renderAll(); goTo(currentPage); });
+let resizeTimer;
+window.addEventListener("resize", () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => { if (fitMode) renderAll(); }, 250);
+});
+</script>
+</body>
+</html>
